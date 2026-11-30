@@ -111,6 +111,15 @@ For **each** newly scaffolded notes (`draft:true` from `status`), follow the
 first run `toc --id <id>` to (re)generate `_noteops/<id>.toc.raw.md` if you want
 the standalone file.
 
+> **委派子代理填写时必须串行（一次只跑一个）**：并行会超出 API 并发上限，
+> 子代理大面积中途死亡且不报错（2026-11-30 实测 15+ 次死亡，约半数失败）。
+> 失败产出有两种形态：骨架原样未动（重发即可），或只写了部分章节
+> （查 notes 行数与 `draft` 标记判断，人工补完收尾）。给子代理的提示词须
+> 包含三条防坑：① 禁止调用 skill 工具加载技能（上下文会爆）；② 全文分段读
+> （一次 read 不超 ~250 行）；③ 分段写入——先 write 骨架与占位注释
+> `<!--三-->`…`<!--六-->`，再逐节 edit 替换，单次调用内容 ≤ 约 1200 个
+> 中文字符（一次性大块 write 是另一死因）。
+
 ### 3. Classify — YOUR judgment step
 For each finished (`draft:false`) note in a zone's `未归类/`, read THAT zone's
 decision tree (`期刊文献/文献分类决策树.md` or `长篇文献/文献分类决策树.md`),

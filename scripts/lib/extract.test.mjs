@@ -9,7 +9,7 @@
 // pre-commit check. Each fixture encodes a real failure observed during
 // note generation (see the "hardened" notes in extract.mjs).
 
-import { extractTitle, extractAuthors, extractAffiliations } from './extract.mjs';
+import { extractTitle, extractAuthors, extractAffiliations, extractToc } from './extract.mjs';
 
 let failures = 0;
 const log = (ok, label, detail) => {
@@ -157,6 +157,108 @@ log(
   extractAffiliations(['Flow Science, Inc, 683 Harkle Road, Santa Fe, NM 87505, USA']).length === 1,
   'affil/keep-company-inc',
   'a company affiliation ("Inc") must be kept',
+);
+
+// ---------- TOC (longform extraction) ----------
+// Thesis fixture (EPFL TH8704 style): numbered headings at any md level 1–4,
+// bold or plain, bare "N Title" chapters, single-letter appendix. Previously
+// extracted 0 entries — the 2026-11-30 regression this section guards.
+
+const thesisToc = [
+  '<!-- extracted via marker + surya_table OCR -->',
+  '## **Compact laser-assisted tools for high-resolution additive manufacturing**',
+  '### THÈSE NO 8704 (2018)',
+  '## **1 Introduction**',
+  '### **1.1 Micro-additive manufacturing techniques**',
+  '#### **1.1.1 Assembly methods for soft three-dimensional microfabrication**',
+  '# **2 Dimensionless analysis for optofluidics**',
+  '### 2.2 Dimensionless analysis of inkjet printing',
+  '#### 2.3 Dimensionless analysis of laser-induced forward transfer',
+  '#### **Chapter 3. Laser-induced direct liquid delivery**',   // page-header artifact
+  '## **3.2 Generation of high-velocity jets**',
+  '# **3.4 Conclusion**',
+  '# 4.1 Introduction',
+  '### 3.3.4 Dimensionless analysis for single-droplet',
+  '# A Modelization of oxygen-inhibited single-photon photopolymerization',
+  '## **Bibliography**',
+];
+const thesisOut = extractToc(thesisToc.join('\n'));
+const thesisTitles = thesisOut.map(e => e.title);
+
+log(
+  thesisOut.length === 12,
+  'toc/thesis-count',
+  `expected 12 candidates, got ${thesisOut.length}: ${thesisTitles.join(' | ')}`,
+);
+log(
+  thesisOut.some(e => e.title === '1 Introduction' && e.lineNo === 4 && e.level === 1),
+  'toc/thesis-bare-chapter',
+  '## **1 Introduction** must parse as a level-1 chapter with line number',
+);
+log(
+  thesisOut.some(e => e.title === '1.1.1 Assembly methods for soft three-dimensional microfabrication' && e.level === 3),
+  'toc/thesis-subsubsection',
+  '#### **1.1.1 …** must parse at level 3',
+);
+log(
+  thesisOut.some(e => e.title === '2.2 Dimensionless analysis of inkjet printing' && e.level === 2),
+  'toc/thesis-plain-section',
+  '### 2.2 … (no bold) must parse at level 2',
+);
+log(
+  thesisOut.some(e => e.title === 'Chapter 3 Laser-induced direct liquid delivery'),
+  'toc/thesis-page-header-chapter',
+  '"Chapter 3." page-header form must parse with the trailing dot stripped',
+);
+log(
+  thesisOut.some(e => e.title === 'Appendix A Modelization of oxygen-inhibited single-photon photopolymerization'),
+  'toc/thesis-appendix-letter',
+  '"# A Modelization of …" must parse as a single-letter appendix entry',
+);
+log(
+  !thesisTitles.some(t => /Bibliography|THÈSE|Compact laser/.test(t)),
+  'toc/thesis-no-frontmatter-noise',
+  'front matter (title / THÈSE / Bibliography) must NOT enter the toc',
+);
+
+// Book fixture (Moukalled FVM style) — regression: the original formats must
+// keep parsing after the level-1–4 generalisation.
+const bookToc = [
+  '# Part I Foundation',
+  '# <span id="page-5-0"></span>Chapter 1 Introduction',
+  '# <span id="page-8-0"></span>**Chapter 5 The Finite Volume Method**',
+  '# Chapter 12 The Finite Volume Method in CFD',
+  '# Chapter 7',
+  '# 5.1 Introduction',
+  '# 5.1.4 Closure',
+];
+const bookOut = extractToc(bookToc.join('\n'));
+const bookTitles = bookOut.map(e => e.title);
+
+log(
+  bookOut.length === 7,
+  'toc/book-count',
+  `expected 7 candidates, got ${bookOut.length}: ${bookTitles.join(' | ')}`,
+);
+log(
+  bookOut[0].title === '**Part I Foundation**' && bookOut[0].level === 0,
+  'toc/book-part',
+  '"# Part I Foundation" must stay a level-0 bolded Part',
+);
+log(
+  bookOut.some(e => e.title === 'Chapter 5 The Finite Volume Method'),
+  'toc/book-span-bold-chapter',
+  'span + **bold** Chapter format must still parse',
+);
+log(
+  bookOut.some(e => e.title === 'Chapter 7 (标题缺失)' && e.titleMissing),
+  'toc/book-chapter-title-missing',
+  '"# Chapter 7" must flag the missing title',
+);
+log(
+  bookOut.some(e => e.title === '5.1.4 Closure' && e.level === 3),
+  'toc/book-section-depth',
+  'N.M.K sections keep their depth mapping',
 );
 
 // ---------- summary ----------

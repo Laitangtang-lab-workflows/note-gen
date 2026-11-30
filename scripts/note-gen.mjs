@@ -22,7 +22,7 @@ import {
   zoneOf, getJournalIndexFile, getLongIndexFile, getIndexFileForZone,
   getPdfRefsDir, pdfRefsDirExists, pdfRefAbs, relToPdfRefs,
 } from './lib/paths.mjs';
-import { extractMetadata } from './lib/extract.mjs';
+import { extractMetadata, extractToc } from './lib/extract.mjs';
 
 const SCRIPT_PATH = '.agents/skills/note-gen/scripts/note-gen.mjs';
 const UNCLASSIFIED = '未归类';
@@ -465,61 +465,20 @@ ${meta.abstract_en || '(未抽到英文摘要 — 请 AI 阅读 fulltext 自行�
 `;
 }
 
-// ─── TOC extraction (longform fulltext, OCR-tolerant) ─────────────
-/**
- * Extract chapter/section headings + 1-indexed line numbers from a longform
- * fulltext.md (OCR product). Outputs ALL candidates incl. duplicates (the
- * front-matter Contents table repeats Part headings; AI disambiguates by line
- * number). Does NOT decide content start — transparent output, AI cleans up.
- *
- * Verified heading formats (Moukalled FVM book, grep-confirmed all 20 chapters):
- *   # Part I Foundation
- *   # <span id="page-X-X"></span>Chapter N Title          (plain)
- *   # <span id="page-X-X"></span>**Chapter N Title**       (bold — Ch 5/9/10/12/16)
- *   # Chapter N Title                                       (fallback, no span)
- *   # N.M / # N.M.K  sections
- * @returns {{level:number, title:string, lineNo:number, titleMissing?:boolean}[]}
- */
-function extractToc(fulltextContent) {
-  const lines = fulltextContent.split(/\r?\n/);
-  const out = [];
-  const cleanTitle = (s) => (s || '').replace(/^\**/, '').replace(/\**$/, '').replace(/\s+/g, ' ').trim();
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
-    const lineNo = i + 1;
-    // Part
-    const partM = line.match(/^#\s+(Part\s+[IVXLCDM]+)\b(.*)$/i);
-    if (partM) {
-      const rest = cleanTitle(partM[2]);
-      out.push({ level: 0, title: `**${partM[1]}${rest ? ' ' + rest : ''}**`, lineNo });
-      continue;
-    }
-    // Chapter (3 formats: span+plain, span+bold, bare)
-    const chapM = line.match(/^#\s+(?:<span id="[^"]*"><\/span>)?\**\s*Chapter\s+(\d+)\b(.*)$/i);
-    if (chapM) {
-      const num = chapM[1];
-      const rest = cleanTitle(chapM[2]);
-      out.push({ level: 1, title: rest ? `Chapter ${num} ${rest}` : `Chapter ${num} (标题缺失)`, lineNo, titleMissing: !rest });
-      continue;
-    }
-    // Section N.M[.K]
-    const secM = line.match(/^#\s+(\d+\.\d+(?:\.\d+)?)\b(.*)$/);
-    if (secM) {
-      const num = secM[1];
-      const rest = cleanTitle(secM[2]);
-      const depth = (num.match(/\./g) || []).length + 1; // 1.x -> 2, 1.x.y -> 3
-      out.push({ level: depth, title: rest ? `${num} ${rest}` : `${num}`, lineNo });
-      continue;
-    }
-  }
-  return out;
+// ─── TOC rendering (extraction lives in lib/extract.mjs — extractToc) ─
+/** Parse a chapter number from a toc entry title ("Chapter 3 …" or thesis-style "3 …"). */
+function chapterNumOf(title) {
+  let m = /Chapter\s+(\d+)\b/i.exec(title || '');
+  if (m) return +m[1];
+  m = /^(\d{1,2})\s/.exec(title || '');
+  return m ? +m[1] : null;
 }
 
 /** Detect chapter-number gaps (OCR漏识别) from extracted toc; returns [{num, lo, hi}]. */
 function detectChapterGaps(toc) {
   const chapEntries = toc
-    .filter(e => /Chapter\s+(\d+)/i.test(e.title || ''))
-    .map(e => ({ num: Number(/Chapter\s+(\d+)/i.exec(e.title)[1]), lineNo: e.lineNo }))
+    .map(e => ({ num: chapterNumOf(e.title), lineNo: e.lineNo }))
+    .filter(c => c.num != null)
     .sort((a, b) => a.num - b.num);
   if (chapEntries.length === 0) return [];
   const max = chapEntries[chapEntries.length - 1].num;

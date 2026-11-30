@@ -305,3 +305,80 @@ export function extractMetadata(fulltextText) {
 
 // Exported for testing.
 export { extractTitle, extractAuthors, extractAffiliations, extractDoi, extractYear, extractAbstract };
+
+// ─── TOC extraction (longform fulltext, OCR-tolerant) ─────────────
+// Extracted from note-gen.mjs (2026-11-30) so the heuristic is independently
+// testable — same reason extractMetadata lives here.
+//
+// Verified heading formats:
+//   Book (Moukalled FVM, grep-confirmed all 20 chapters):
+//     # Part I Foundation
+//     # <span id="page-X-X"></span>Chapter N Title      (plain / **bold**)
+//     # N.M / # N.M.K                                    (sections, h1 only in that book)
+//   Thesis (EPFL TH8704, 2026-11-30 — previously extracted 0 entries):
+//     numbered headings at ANY md level 1–4, bold or plain:
+//       # **2 Title**  /  ## **1 Introduction**  /  ### **1.1 Title**
+//       #### 1.1.1 Title  /  ## 3.2 Title  /  # **3.4 Conclusion**
+//     plus single-letter appendix headings: # A Modelization of …
+//
+// Outputs ALL candidates incl. duplicates (the front-matter Contents table
+// repeats Part/Chapter; AI disambiguates by line number). Does NOT decide
+// content start — transparent output, AI cleans up.
+export function extractToc(fulltextContent) {
+  const lines = fulltextContent.split(/\r?\n/);
+  const out = [];
+  const cleanTitle = (s) => (s || '').replace(/^\**/, '').replace(/\**$/, '').replace(/\s+/g, ' ').trim();
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const lineNo = i + 1;
+    // Heading prefix: 1–4 '#' + optional leading '**' (any level, bold or plain).
+    // A leading OCR <span id="…"></span> is stripped before pattern matching —
+    // including the span-then-bold order ('# <span…></span>**Chapter 5 …**').
+    const h = line.match(/^#{1,4}\s+(.*)$/);
+    if (!h) continue;
+    const body = h[1].replace(/^<span id="[^"]*"><\/span>\s*/, '').replace(/^\**\s*/, '');
+    if (!body) continue;
+    // Part
+    const partM = body.match(/^(Part\s+[IVXLCDM]+)\b(.*)$/i);
+    if (partM) {
+      const rest = cleanTitle(partM[2]);
+      out.push({ level: 0, title: `**${partM[1]}${rest ? ' ' + rest : ''}**`, lineNo });
+      continue;
+    }
+    // Chapter N (book style; "Chapter 3." page-header form tolerated)
+    const chapM = body.match(/^Chapter\s+(\d+)\b(.*)$/i);
+    if (chapM) {
+      const num = chapM[1];
+      const rest = cleanTitle(chapM[2].replace(/^\./, ''));
+      out.push({ level: 1, title: rest ? `Chapter ${num} ${rest}` : `Chapter ${num} (标题缺失)`, lineNo, titleMissing: !rest });
+      continue;
+    }
+    // Appendix: explicit "Appendix A" or thesis-style single letter + Title-case
+    // word ("A Modelization of …"). A leading English article followed by a
+    // lowercase word ("A comprehensive review…") does NOT match (Title-case
+    // requirement) — and even a false candidate is harmless: output is a
+    // transparent candidate list the AI cleans.
+    const appM = body.match(/^(?:Appendix\s+)?([A-Z])\s+([A-Z][A-Za-z].+)$/);
+    if (appM) {
+      out.push({ level: 1, title: `Appendix ${appM[1]} ${cleanTitle(appM[2])}`, lineNo });
+      continue;
+    }
+    // Numbered section N.M[.K] (any heading level)
+    const secM = body.match(/^(\d+(?:\.\d+)+)\b[.\s]*(.*)$/);
+    if (secM) {
+      const num = secM[1];
+      const rest = cleanTitle(secM[2]);
+      const depth = (num.match(/\./g) || []).length + 1; // 1.x -> 2, 1.x.y -> 3
+      out.push({ level: depth, title: rest ? `${num} ${rest}` : `${num}`, lineNo });
+      continue;
+    }
+    // Bare chapter "N Title" (thesis style) — 1–2 digit integer + space + title
+    const bareM = body.match(/^(\d{1,2})\s+(.+)$/);
+    if (bareM) {
+      const rest = cleanTitle(bareM[2]);
+      if (rest) out.push({ level: 1, title: `${bareM[1]} ${rest}`, lineNo });
+      continue;
+    }
+  }
+  return out;
+}
