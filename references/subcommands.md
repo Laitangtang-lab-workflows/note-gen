@@ -52,7 +52,7 @@ Generated notes.md (template):
 ```yaml
 ---
 id: <id>                              # filename minus .fulltext.md
-ref: ref-0NN                          # _index.json max ref + 1
+ref: ref-0NN                          # _index.json max ref + 1 (provisional: reindex renumbers by scan order and writes the final value back)
 source: 未归类/<id>.fulltext.md
 title_en: "<extracted>"               # script
 title_zh: ""                          # AI translation
@@ -170,9 +170,13 @@ Scans the whole library and reconciles **both** `_index.json` files
   year/venue/doi/keywords/topics/tags/takeaway` (only where frontmatter is
   non-empty).
 - `has_fulltext`=true; `has_notes`= notes exist and `draft!=true`.
-- **Stale notes-path sync**: if a notes' `source`/`category` disagree with its
-  real location (e.g. moved by other means), rewrite those two values (only
-  those two lines).
+- **Stale notes-path & ref sync**: if a notes' `source`/`category` disagree with
+  its real location (e.g. moved by other means), rewrite those two values (only
+  those lines). If its frontmatter `ref` disagrees with the index entry, rewrite
+  that line too — the index is authoritative (scaffold numbers skeletons by the
+  `未归类/` scan order, reindex numbers entries by the post-move scan order, so
+  fresh notes routinely differ until reindex writes the final value back). A
+  notes without a `ref:` line is left alone (nothing is inserted).
 - Recompute `total`/`has_notes_count`/`updated_at`; `quality` stays null for
   new entries (AI-assessed).
 - Index orphans (entry in the index, file gone) → reported and **kept, not

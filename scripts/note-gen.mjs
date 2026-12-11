@@ -204,13 +204,14 @@ function countVerifyMarkers(notesAbs) {
   } catch { return 0; }
 }
 
-/** Rewrite the source & category lines inside frontmatter (used after a move). */
-function rewriteFrontmatterPaths(notesText, newCategory, newSource) {
+/** Rewrite the source & category (and optionally ref) lines inside frontmatter (used after a move). */
+function rewriteFrontmatterPaths(notesText, newCategory, newSource, newRef = null) {
   const m = notesText.match(/^---[ \t]*\r?\n([\s\S]*?)\r?\n---/);
   if (!m) return notesText;
   let fm = m[1];
   fm = fm.replace(/^source:.*$/m, `source: ${newSource}`);
   fm = fm.replace(/^category:.*$/m, `category: ${newCategory}`);
+  if (newRef) fm = fm.replace(/^ref:.*$/m, `ref: ${newRef}`);
   return notesText.slice(0, m.index) + '---\n' + fm + '\n---' + notesText.slice(m.index + m[0].length);
 }
 
@@ -804,7 +805,10 @@ function reindexZone(zone, papers, dryRun) {
   }
   // sync stale notes frontmatter source/category to actual location (apply already
   // does this on move; this catches notes moved by other means). Rewrites only source & category.
-  let notesSynced = 0;
+  // Also syncs `ref` from the index: scaffold numbers new notes by the 未归类 scan
+  // order, reindex numbers the index entries by the post-move scan order, so the two
+  // can differ — the index ref is authoritative (cite names RIS files by it).
+  let notesSynced = 0, notesRefSynced = 0;
   for (const p of papers) {
     if (!p.notes) continue;
     const expSource = `${p.dirRel}/${p.id}.fulltext.md`;
@@ -813,17 +817,21 @@ function reindexZone(zone, papers, dryRun) {
     if (!fm) continue;
     const sourceWrong = fm.source && fm.source !== expSource;
     const catWrong = fm.category && fm.category !== p.dirRel;
-    if (!sourceWrong && !catWrong) continue;
-    notesSynced++;
+    const entry = byId.get(p.id);
+    const expRef = entry && entry.ref ? String(entry.ref).trim() : '';
+    const refWrong = !!(expRef && String(fm.ref || '').trim() && String(fm.ref).trim() !== expRef);
+    if (!sourceWrong && !catWrong && !refWrong) continue;
+    if (sourceWrong || catWrong) notesSynced++;
+    if (refWrong) notesRefSynced++;
     if (!dryRun) {
       const txt = readFileSync(p.notes.abs, 'utf-8');
-      writeFileSync(p.notes.abs, rewriteFrontmatterPaths(txt, p.dirRel, expSource), 'utf-8');
+      writeFileSync(p.notes.abs, rewriteFrontmatterPaths(txt, p.dirRel, expSource, refWrong ? expRef : null), 'utf-8');
     }
   }
 
   const onDisk = new Set(papers.map(p => p.id));
   const orphans = idx.entries.filter(e => !onDisk.has(e.id));
-  return { idx, added, updated, notesSynced, orphans };
+  return { idx, added, updated, notesSynced, notesRefSynced, orphans };
 }
 
 async function cmdReindex(dryRun, verbose) {
@@ -836,14 +844,14 @@ async function cmdReindex(dryRun, verbose) {
   const l = reindexZone('long', lPapers, dryRun);
 
   if (dryRun) {
-    console.log(`[dry-run] 期刊区: 新增 ${j.added}、更新 ${j.updated}、同步 notes ${j.notesSynced}、孤儿 ${j.orphans.length}; 长篇区: 新增 ${l.added}、更新 ${l.updated}、同步 notes ${l.notesSynced}、孤儿 ${l.orphans.length}。`);
+    console.log(`[dry-run] 期刊区: 新增 ${j.added}、更新 ${j.updated}、同步 notes 路径 ${j.notesSynced}/ref ${j.notesRefSynced}、孤儿 ${j.orphans.length}; 长篇区: 新增 ${l.added}、更新 ${l.updated}、同步 notes 路径 ${l.notesSynced}/ref ${l.notesRefSynced}、孤儿 ${l.orphans.length}。`);
     return;
   }
   saveIndex(j.idx, 'journal');
   saveIndex(l.idx, 'long');
   console.log('reindex 完成:');
-  console.log(`  期刊区: 新增 ${j.added}、更新 ${j.updated}、同步 notes 路径 ${j.notesSynced}。total=${j.idx.total}, has_notes=${j.idx.has_notes_count}。`);
-  console.log(`  长篇区: 新增 ${l.added}、更新 ${l.updated}、同步 notes 路径 ${l.notesSynced}。total=${l.idx.total}, has_notes=${l.idx.has_notes_count}。`);
+  console.log(`  期刊区: 新增 ${j.added}、更新 ${j.updated}、同步 notes 路径 ${j.notesSynced}/ref ${j.notesRefSynced}。total=${j.idx.total}, has_notes=${j.idx.has_notes_count}。`);
+  console.log(`  长篇区: 新增 ${l.added}、更新 ${l.updated}、同步 notes 路径 ${l.notesSynced}/ref ${l.notesRefSynced}。total=${l.idx.total}, has_notes=${l.idx.has_notes_count}。`);
   for (const [label, res] of [['期刊区', j], ['长篇区', l]]) {
     if (res.orphans.length) {
       console.log(`  ⚠ ${label}索引孤儿 ${res.orphans.length} 条(文件已删/移走但索引未清,保留未删):`);

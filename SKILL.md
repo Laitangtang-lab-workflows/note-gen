@@ -159,6 +159,11 @@ node .agents/skills/note-gen/scripts/note-gen.mjs reindex
 ```
 Reconciles **both** indexes (per-zone: new entries, ref=max+1 in that zone's
 space, paths, has_notes, frontmatter backfill, stale-notes sync, counts).
+The index `ref` is authoritative: a notes frontmatter `ref` that disagrees with
+the index is rewritten by reindex (scaffold numbers skeletons by the `未归类/`
+scan order, reindex numbers entries by the post-move scan order, so fresh notes
+routinely differ until this step writes the final value back — never hand-align
+refs).
 
 ### 6. Validate
 ```bash
